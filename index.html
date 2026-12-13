@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>霍夫曼編碼實驗室｜Huffman Coding</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#0e1411;color:#e7f0e9;line-height:1.55}
+header{padding:22px 16px 8px;max-width:1080px;margin:auto}h1{margin:0;font-size:clamp(24px,5vw,38px)}h1 .g{color:#4ade80}.sub{color:#93a89a}
+main{max-width:1080px;margin:auto;padding:12px 16px 30px;display:grid;gap:14px}
+.card{background:#16201a;border:1px solid #26382d;border-radius:14px;padding:16px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+textarea,input,button{background:#0f1712;color:#e7f0e9;border:1px solid #33503d;border-radius:9px;padding:9px 12px;font-size:15px}
+textarea{width:100%;min-height:84px;resize:vertical}button{cursor:pointer;background:#1d2f24}button:hover{background:#27402f}button.primary{background:#15803d;border-color:#22c55e}
+#stage{overflow-x:auto;background:#0f1712;border-radius:10px;min-height:140px}svg{display:block;margin:auto;min-width:320px}
+table{border-collapse:collapse;width:100%}th,td{border:1px solid #2b4234;padding:6px 9px;text-align:left}th{background:#1d2f24}
+.mono{font-family:ui-monospace,Menlo,monospace;word-break:break-all}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.stat{background:#0f1712;border-radius:10px;padding:10px}.stat b{font-size:21px;display:block;color:#4ade80}
+.bar{height:14px;background:#0f1712;border-radius:7px;overflow:hidden}.bar i{display:block;height:100%;background:#22c55e}
+#merges{max-height:260px;overflow:auto;padding-left:22px}#merges li{margin:3px 0;color:#c4d6c9}
+.badge{display:inline-block;padding:3px 10px;border-radius:99px;border:1px solid #2c6b4a;color:#5eeaa0;font-size:13px}
+footer{max-width:1080px;margin:auto;padding:0 16px 34px;color:#82988a;font-size:13px}
+</style></head><body>
+<header><h1><span class="g">霍夫曼</span>編碼實驗室</h1><p class="sub">Huffman Coding — 真實建樹：頻率統計、優先佇列逐步合併、前綴碼表、編碼／解碼與熵分析。</p></header>
+<main>
+<section class="card"><label for="text"><b>輸入文字</b>（支援中文與任意 Unicode 字元）</label>
+<textarea id="text">霍夫曼編碼是一種無失真資料壓縮演算法，出現越頻繁的字元，編碼越短。aaaaabbbbcccdde</textarea>
+<div class="row" style="margin-top:8px"><button id="btnBuild" class="primary">建立霍夫曼樹並編碼</button>
+<button data-preset="0">範例：英文</button><button data-preset="1">範例：中文</button><button data-preset="2">範例：CLRS 經典頻率</button>
+<button data-preset="3">邊界：單一字元</button><span id="msg" role="status"></span></div></section>
+
+<section class="card"><h2>壓縮統計</h2><div class="grid">
+<div class="stat">字元數<b id="stChars">0</b></div><div class="stat">不同符號<b id="stSyms">0</b></div>
+<div class="stat">霍夫曼位元<b id="stBits">0</b></div><div class="stat">平均碼長（位元/字元）<b id="stAvg">0</b></div>
+<div class="stat">熵 H（位元/字元）<b id="stEntropy">0</b></div><div class="stat">相對 8 位元節省<b id="stSave">0%</b></div></div>
+<p>8 位元編碼：<span id="cmp8" class="mono"></span></p><div class="bar"><i id="bar8" style="width:100%"></i></div>
+<p>固定長度碼（<span id="fixedLen"></span> 位元/字元）：<span id="cmpFixed" class="mono"></span></p><div class="bar"><i id="barFixed" style="width:100%;background:#eab308"></i></div>
+<p>霍夫曼碼：<span id="cmpHuff" class="mono"></span></p><div class="bar"><i id="barHuff" style="width:50%"></i></div>
+<p class="sub">理論保證：熵 H ≤ 平均碼長 &lt; H+1。霍夫曼碼是前綴碼中加權路徑長度最小者（最佳前綴碼）。</p></section>
+
+<section class="card"><h2>霍夫曼樹</h2><p class="sub">左枝 = 0、右枝 = 1；葉子為符號（附頻率），內部節點為合併後的總頻率。</p><div id="stage"></div></section>
+
+<section class="card"><h2>碼表</h2><div style="overflow-x:auto"><table><thead><tr><th>符號</th><th>頻率</th><th>機率</th><th>編碼</th><th>碼長</th><th>貢獻位元</th></tr></thead><tbody id="codeTable"></tbody></table></div></section>
+
+<section class="card"><h2>優先佇列合併步驟</h2><ol id="merges"></ol></section>
+
+<section class="card"><h2>編碼結果與解碼驗證</h2>
+<p>位元串：</p><p id="encoded" class="mono" style="max-height:120px;overflow:auto;background:#0f1712;padding:10px;border-radius:9px"></p>
+<div class="row"><button id="btnDecode">將上方位元串解碼回來</button><span id="roundtrip" class="badge">尚未驗證</span></div>
+<p>解碼結果：<span id="decoded" class="mono"></span></p>
+<label for="bitsIn"><b>手動解碼</b>：輸入 0/1 位元串（使用目前碼表）</label>
+<div class="row" style="margin-top:6px"><input id="bitsIn" class="mono" placeholder="例如 0100110" style="flex:1;min-width:180px"><button id="btnDecodeManual">解碼</button></div>
+<p id="manualOut" class="mono"></p></section>
+</main>
+<footer><p>免責聲明：本網站僅供教育與學習用途，壓縮率估算以字元為單位、未計入碼表本身的儲存成本，不代表實際檔案格式的壓縮效果。所有運算皆在本機瀏覽器執行，不蒐集任何資料。</p></footer>
+<script>
+"use strict";
+/* ===== Core Huffman ===== */
+function frequencies(text){
+  const freq=new Map();
+  for(const ch of text)freq.set(ch,(freq.get(ch)||0)+1);
+  return freq;
+}
+function buildHuffman(text){
+  const freq=frequencies(text);
+  const symbols=[...freq.keys()];
+  const total=[...text].length;
+  const merges=[];
+  if(total===0)return{text,freq,codes:{},tree:null,merges,encoded:"",total:0,totalBits:0,avgLen:0,entropy:0,fixedLen:0,fixedBits:0,eightBits:0,wpl:0};
+  let seq=0;
+  /* min-priority queue: array kept sorted; tie-break by insertion seq (stable, deterministic) */
+  let pq=symbols.map(s=>({symbol:s,weight:freq.get(s),left:null,right:null,seq:seq++}));
+  const label=n=>n.symbol!==null?JSON.stringify(n.symbol)+"("+n.weight+")":"節點("+n.weight+")";
+  if(pq.length===1){
+    const only=pq[0];
+    merges.push({step:1,a:label(only),b:null,weight:only.weight,note:"只有一個符號：特例編碼為單一位元「0」，確保可解碼。"});
+    const codes={};codes[only.symbol]="0";
+    const encoded="0".repeat(total);
+    return{text,freq,codes,tree:only,merges,encoded,total,totalBits:total,avgLen:1,entropy:0,fixedLen:1,fixedBits:total,eightBits:total*8,wpl:total};
+  }
+  pq.sort((a,b)=>a.weight-b.weight||a.seq-b.seq);
+  let step=0;
+  while(pq.length>1){
+    const a=pq.shift(),b=pq.shift();
+    const parent={symbol:null,weight:a.weight+b.weight,left:a,right:b,seq:seq++};
+    step++;
+    merges.push({step,a:label(a),b:label(b),weight:parent.weight,
+      queueAfter:pq.map(label).concat([label(parent)]),
+      note:"取出兩個最小權重 "+label(a)+" 與 "+label(b)+"，合併為 "+parent.weight+" 放回佇列。"});
+    /* insert keeping sorted order */
+    let i=0;while(i<pq.length&&(pq[i].weight<parent.weight||(pq[i].weight===parent.weight&&pq[i].seq<parent.seq)))i++;
+    pq.splice(i,0,parent);
+  }
+  const tree=pq[0],codes={};
+  (function walk(n,prefix){if(n.symbol!==null){codes[n.symbol]=prefix;return;}walk(n.left,prefix+"0");walk(n.right,prefix+"1");})(tree,"");
+  let encoded="";for(const ch of text)encoded+=codes[ch];
+  const totalBits=encoded.length;
+  let entropy=0;for(const c of freq.values()){const p=c/total;entropy-=p*Math.log2(p);}
+  const fixedLen=Math.max(1,Math.ceil(Math.log2(symbols.length)));
+  return{text,freq,codes,tree,merges,encoded,total,totalBits,
+    avgLen:totalBits/total,entropy,fixedLen,fixedBits:fixedLen*total,eightBits:8*total,wpl:totalBits};
+}
+function encodeWith(text,codes){let out="";for(const ch of text){if(!(ch in codes))throw new Error("符號不在碼表中："+ch);out+=codes[ch];}return out;}
+function decodeBits(bits,tree){
+  if(!/^[01]*$/.test(bits))throw new Error("位元串只能包含 0 與 1");
+  if(!tree)return"";
+  if(tree.symbol!==null){ /* single symbol */
+    return tree.symbol.repeat(bits.length);
+  }
+  let out="",node=tree;
+  for(const bit of bits){
+    node=bit==="0"?node.left:node.right;
+    if(!node)throw new Error("無效的位元串");
+    if(node.symbol!==null){out+=node.symbol;node=tree;}
+  }
+  if(node!==tree)throw new Error("位元串在碼字中間結束（不完整）");
+  return out;
+}
+function isPrefixFree(codes){
+  const list=Object.values(codes);
+  for(let i=0;i<list.length;i++)for(let j=0;j<list.length;j++)
+    if(i!==j&&list[j].startsWith(list[i]))return false;
+  return true;
+}
+function weightedPathLength(freq,codes){let s=0;for(const[ch,c]of freq)s+=c*(codes[ch]||"").length;return s;}
+/* ===== UI ===== */
+const $=id=>document.getElementById(id);
+const PRESETS=[
+ "the quick brown fox jumps over the lazy dog. huffman coding compresses text by giving frequent letters shorter codes.",
+ "台灣的夜市文化聞名世界，珍珠奶茶、鹽酥雞、蚵仔煎都是經典小吃。夜市夜市夜市，好吃好吃。",
+ "a".repeat(45)+"b".repeat(13)+"c".repeat(12)+"d".repeat(16)+"e".repeat(9)+"f".repeat(5),
+ "aaaaaaaaaa"];
+let current=null;
+function esc(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
+function displaySym(s){return s===" "?"␣(空格)":s==="\n"?"↵(換行)":s==="\t"?"⇥(定位)":s;}
+function renderTree(tree){
+  const stage=$("stage");
+  if(!tree){stage.innerHTML='<p style="text-align:center;padding:40px 0;color:#93a89a">（空文字，無樹）</p>';return;}
+  const pos=new Map();let idx=0,maxDepth=0;
+  (function walk(n,d){maxDepth=Math.max(maxDepth,d);if(n.symbol!==null){pos.set(n,{x:idx++,y:d});return;}walk(n.left,d+1);walk(n.right,d+1);pos.set(n,{x:(pos.get(n.left).x+pos.get(n.right).x)/2,y:d});})(tree,0);
+  const dx=56,dy=58,w=Math.max(340,idx*dx+40),h=(maxDepth+1)*dy+44;
+  let edges="",nodes="";
+  pos.forEach((p,n)=>{
+    const cx=30+p.x*dx,cy=30+p.y*dy;
+    if(n.symbol===null)[[n.left,"0"],[n.right,"1"]].forEach(([c,bit])=>{
+      const q=pos.get(c),qx=30+q.x*dx,qy=30+q.y*dy;
+      edges+='<line x1="'+cx+'" y1="'+cy+'" x2="'+qx+'" y2="'+qy+'" stroke="#3f5c4a" stroke-width="2"/>'
+        +'<text x="'+((cx+qx)/2)+'" y="'+((cy+qy)/2-3)+'" text-anchor="middle" fill="#eab308" font-size="13" font-weight="700">'+bit+'</text>';});
+  });
+  pos.forEach((p,n)=>{
+    const cx=30+p.x*dx,cy=30+p.y*dy,leaf=n.symbol!==null;
+    nodes+='<circle cx="'+cx+'" cy="'+cy+'" r="'+(leaf?19:15)+'" fill="'+(leaf?"#15803d":"#1d2f24")+'" stroke="#4ade80" stroke-width="1.5"/>'
+      +'<text x="'+cx+'" y="'+(cy+4)+'" text-anchor="middle" fill="#fff" font-size="'+(leaf?13:11)+'" font-weight="700">'+esc(leaf?displaySym(n.symbol):n.weight)+'</text>'
+      +(leaf?'<text x="'+cx+'" y="'+(cy+33)+'" text-anchor="middle" fill="#93a89a" font-size="11">×'+n.weight+'</text>':"");
+  });
+  stage.innerHTML='<svg width="'+w+'" height="'+h+'" viewBox="0 0 '+w+' '+h+'" role="img" aria-label="霍夫曼樹">'+edges+nodes+'</svg>';
+}
+function build(){
+  const text=$("text").value;
+  current=buildHuffman(text);
+  const c=current;
+  $("stChars").textContent=c.total;$("stSyms").textContent=c.freq.size;
+  $("stBits").textContent=c.totalBits;$("stAvg").textContent=c.total?c.avgLen.toFixed(3):"0";
+  $("stEntropy").textContent=c.total?c.entropy.toFixed(3):"0";
+  $("stSave").textContent=c.eightBits?((1-c.totalBits/c.eightBits)*100).toFixed(1)+"%":"0%";
+  $("fixedLen").textContent=c.fixedLen;
+  $("cmp8").textContent=c.eightBits+" 位元";$("cmpFixed").textContent=c.fixedBits+" 位元";$("cmpHuff").textContent=c.totalBits+" 位元";
+  const max=Math.max(c.eightBits,1);
+  $("bar8").style.width=(c.eightBits/max*100)+"%";$("barFixed").style.width=(c.fixedBits/max*100)+"%";$("barHuff").style.width=(c.totalBits/max*100)+"%";
+  renderTree(c.tree);
+  const rows=[...c.freq.entries()].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).map(([ch,count])=>{
+    const code=c.codes[ch];
+    return"<tr><td>"+esc(displaySym(ch))+"</td><td>"+count+"</td><td>"+(count/c.total*100).toFixed(1)+"%</td><td class='mono'>"+code+"</td><td>"+code.length+"</td><td>"+count*code.length+"</td></tr>";}).join("");
+  $("codeTable").innerHTML=rows||'<tr><td colspan="6">（無資料）</td></tr>';
+  $("merges").innerHTML=c.merges.map(m=>"<li>"+esc(m.note)+"</li>").join("")||"<li>（無需合併）</li>";
+  $("encoded").textContent=c.encoded||"（空）";
+  $("decoded").textContent="";$("roundtrip").textContent="尚未驗證";
+  $("msg").textContent=c.total?"建樹完成："+c.merges.length+" 次合併，前綴碼性質"+(isPrefixFree(c.codes)?"成立 ✓":"不成立 ✗")+"。":"文字為空。";
+  return c;
+}
+$("btnBuild").onclick=build;
+document.querySelectorAll("[data-preset]").forEach(b=>b.onclick=()=>{$("text").value=PRESETS[+b.dataset.preset];build();});
+$("btnDecode").onclick=()=>{
+  if(!current)return;
+  try{const dec=decodeBits(current.encoded,current.tree);
+    $("decoded").textContent=dec;
+    $("roundtrip").textContent=dec===current.text?"✓ 往返一致（roundtrip 成功）":"✗ 與原文不一致";
+  }catch(e){$("roundtrip").textContent="✗ 解碼錯誤："+e.message;}
+};
+$("btnDecodeManual").onclick=()=>{
+  if(!current){$("manualOut").textContent="請先建立霍夫曼樹。";return;}
+  try{$("manualOut").textContent="解碼結果："+decodeBits($("bitsIn").value.trim(),current.tree);}
+  catch(e){$("manualOut").textContent="錯誤："+e.message;}
+};
+build();
+window.__app={buildHuffman,frequencies,encodeWith,decodeBits,isPrefixFree,weightedPathLength,PRESETS,
+  getCurrent:()=>current,buildFromText:t=>{$("text").value=t;return build();}};
+</script></body></html>
